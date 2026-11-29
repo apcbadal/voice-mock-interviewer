@@ -14,12 +14,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import com.apcbadal.interviewer.agent.AgentContext;
 import com.apcbadal.interviewer.agent.AgentDecision;
 import com.apcbadal.interviewer.agent.AgentExplainer;
 import com.apcbadal.interviewer.agent.AgentTraceStore;
-import com.apcbadal.interviewer.agent.InterviewerAgent;
 import com.apcbadal.interviewer.audio.AudioConverter;
+import com.apcbadal.interviewer.orchestration.AnswerOrchestrator;
 import com.apcbadal.interviewer.bot.BotMessenger;
 import com.apcbadal.interviewer.bot.BotMessenger.Button;
 import com.apcbadal.interviewer.config.InterviewerProperties;
@@ -29,9 +28,7 @@ import com.apcbadal.interviewer.domain.InterviewSession;
 import com.apcbadal.interviewer.domain.Question;
 import com.apcbadal.interviewer.domain.SessionState;
 import com.apcbadal.interviewer.domain.UserProfile;
-import com.apcbadal.interviewer.grading.AnswerGrader;
 import com.apcbadal.interviewer.grading.Grade;
-import com.apcbadal.interviewer.grading.GradingRequest;
 import com.apcbadal.interviewer.grading.SpeechMetrics;
 import com.apcbadal.interviewer.profile.ProfileService;
 import com.apcbadal.interviewer.profile.StackCatalog;
@@ -60,7 +57,7 @@ public class InterviewService {
     private final AttemptRepository attempts;
     private final QuestionRepository questions;
     private final QuestionPicker picker;
-    private final AnswerGrader grader;
+    private final AnswerOrchestrator orchestrator;
     private final SpeechToText stt;
     private final AudioConverter audio;
     private final BotMessenger bot;
@@ -70,21 +67,19 @@ public class InterviewService {
     private final TutorService tutor;
     private final InterviewerProperties.Bot props;
     private final Set<Long> adminChats;
-    private final InterviewerAgent agent;
     private final AgentTraceStore agentTraces;
 
     public InterviewService(SessionRepository sessions, AttemptRepository attempts, QuestionRepository questions,
-                            QuestionPicker picker, AnswerGrader grader, SpeechToText stt, AudioConverter audio,
+                            QuestionPicker picker, AnswerOrchestrator orchestrator, SpeechToText stt, AudioConverter audio,
                             BotMessenger bot, ProfileService profiles, TopicNormalizer normalizer,
                             UsageLimiter limiter, TutorService tutor, InterviewerProperties props,
-                            InterviewerAgent agent, AgentTraceStore agentTraces) {
-        this.agent = agent;
+                            AgentTraceStore agentTraces) {
         this.agentTraces = agentTraces;
         this.sessions = sessions;
         this.attempts = attempts;
         this.questions = questions;
         this.picker = picker;
-        this.grader = grader;
+        this.orchestrator = orchestrator;
         this.stt = stt;
         this.audio = audio;
         this.bot = bot;
@@ -109,7 +104,7 @@ public class InterviewService {
                 /stack add kafka secondary — add or re-rank technologies
                 /level 5-8 — years of experience
                 /name — change the name I call you
-                /topics · /stats · /why · /skip · /stop · /setup
+                /topics · /stats · /why · /report · /skip · /stop · /setup
                 /deleteme — permanently delete your data
 
                 Answer with a voice note, like a real interview. Typed answers work too.
@@ -390,26 +385,23 @@ public class InterviewService {
     private void gradeAndContinue(InterviewSession session, String transcript, Integer durationSec) {
         long chatId = session.getChatId();
         UserProfile profile = profiles.find(chatId).orElse(null);
-        AnswerGrader.Graded graded = grader.grade(GradingRequest.from(session, profile, transcript));
-        Grade grade = graded.grade();
-        cacheModelAnswer(session, grade);
 
-        Attempt attempt = new Attempt(session, transcript, durationSec);
-        attempt.applyGrade(grade, graded.promptVersion());
-        int fillers = SpeechMetrics.fillerCount(transcript);
-        Integer wpm = SpeechMetrics.wordsPerMinute(transcript, durationSec);
-        attempt.applySpeechMetrics(fillers, wpm);
-        attempt = attempts.save(attempt);
+        // Grader: scores the answer without any of the Interviewer's reasoning (see Handoffs).
+        AnswerOrchestrator.GradedTurn turn = orchestrator.grade(session, profile, transcript, durationSec);
+        Grade grade = turn.grade();
 
         List<Button> row = new java.util.ArrayList<>(List.of(
                 new Button("💡 Ideal answer", "model:" + session.getCurrentQuestion().getId())));
         if (adminChats.contains(chatId)) {
             // only admins build the golden set; their real answers are the best eval material
-            row.add(new Button("⚖️ Add to golden set", "gold:" + attempt.getId()));
+            row.add(new Button("⚖️ Add to golden set", "gold:" + turn.attempt().getId()));
         }
-        bot.buttons(chatId, formatFeedback(grade, fillers, wpm), List.of(row));
+        bot.buttons(chatId, formatFeedback(grade, turn.fillers(), turn.wordsPerMinute()), List.of(row));
 
-        if (agentDecides(session, profile, grade, attempt)) {
+        // Interviewer: decides the next step from the grade and the interview so far.
+        Optional<AgentDecision> decision = orchestrator.nextStep(session, profile, turn);
+        if (decision.isPresent()) {
+            apply(session, decision.get());
             return;
         }
         // Rule-based path: used when the agent is off or failed, and for the last question.
@@ -538,26 +530,8 @@ public class InterviewService {
         return sb.toString();
     }
 
-    /**
-     * Lets the interviewer agent choose the next step. Returns false when the rules should decide instead:
-     * agent off, last question of the interview (only a rule-based follow-up or the summary is left),
-     * or the agent failed in any way.
-     */
-    private boolean agentDecides(InterviewSession session, UserProfile profile, Grade grade, Attempt attempt) {
-        if (!agent.enabled() || profile == null || session.getQuestionsAsked() >= session.getTotalQuestions()) {
-            return false;
-        }
-        AgentContext ctx = new AgentContext(session.getChatId(), session.getId(), attempt.getId(), profile,
-                session.getCurrentQuestion(), session.getFollowUpText(), session.getFollowUpsAsked(),
-                props.maxFollowUps(), session.getQuestionsAsked(), session.getTotalQuestions(),
-                session.getDifficulty() != null ? session.getDifficulty() : DifficultyLadder.start(profile.getLevel()),
-                session.getTopic(), session.getFocusCategory(), grade,
-                attempts.findBySessionIdOrderByIdAsc(session.getId()));
-        Optional<AgentDecision> decision = agent.decide(ctx);
-        if (decision.isEmpty()) {
-            return false;
-        }
-        AgentDecision d = decision.get();
+    /** Carries out the Interviewer's decision. */
+    private void apply(InterviewSession session, AgentDecision d) {
         if (d.kind() == AgentDecision.Kind.FOLLOW_UP) {
             session.askFollowUp(d.followUp());
             sessions.save(session);
@@ -566,7 +540,6 @@ public class InterviewService {
             session.setDifficulty(d.question().getDifficulty());
             present(session, d.question(), d.noteToCandidate());
         }
-        return true;
     }
 
     /** /why: how the last step was chosen. */
@@ -578,19 +551,6 @@ public class InterviewService {
             return;
         }
         bot.text(chatId, AgentExplainer.explain(t.get()));
-    }
-
-    /**
-     * The grader writes a model answer when the question has none cached. Saving it means the
-     * "Ideal answer" button answers instantly and later gradings of this question skip that work.
-     */
-    private void cacheModelAnswer(InterviewSession session, Grade grade) {
-        Question q = session.getCurrentQuestion();
-        if (session.getFollowUpText() != null || !grade.hasModelAnswer() || q.getModelAnswer() != null) {
-            return;
-        }
-        q.setModelAnswer(grade.modelAnswer());
-        questions.save(q);
     }
 
     private Optional<InterviewSession> activeSession(long chatId) {

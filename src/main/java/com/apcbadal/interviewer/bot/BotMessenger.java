@@ -63,6 +63,7 @@ public class BotMessenger {
                 cmd("topics", "Categories you can practise"),
                 cmd("stats", "Your scores by topic"),
                 cmd("why", "Why the interviewer chose the last question"),
+                cmd("report", "Your weekly weak-areas report (/report off to stop)"),
                 cmd("skip", "Skip the current question"),
                 cmd("stop", "End the interview with a summary"),
                 cmd("name", "Change the name I call you"),

@@ -33,6 +33,7 @@ import com.apcbadal.interviewer.domain.Attempt;
 import com.apcbadal.interviewer.embedding.EmbeddingClient;
 import com.apcbadal.interviewer.generation.QuestionGenerator;
 import com.apcbadal.interviewer.grading.Grade;
+import com.apcbadal.interviewer.prompt.PromptStore;
 import com.apcbadal.interviewer.repo.AttemptRepository;
 import com.apcbadal.interviewer.repo.QuestionRepository;
 import com.apcbadal.interviewer.repo.StackItemRepository;
@@ -50,6 +51,9 @@ public class InterviewerAgent {
 
     private static final Logger log = LoggerFactory.getLogger(InterviewerAgent.class);
 
+    public static final String PROMPT = "interviewer";
+
+    /** Built-in copy, used only if prompt_versions has no active "interviewer" row (seeded by V10). */
     static final String SYSTEM_PROMPT = """
             You are the interviewer running a spoken mock interview. The candidate's last answer has just been \
             graded. Decide the next step by calling exactly one action tool: ask_follow_up, ask_question or \
@@ -80,18 +84,20 @@ public class InterviewerAgent {
     private final QuestionGenerator generator;
     private final EmbeddingClient embeddings;
     private final AgentTraceStore traces;
+    private final PromptStore prompts;
 
     @Autowired
     public InterviewerAgent(InterviewerProperties props, StackItemRepository stack, AttemptRepository attempts,
                             QuestionRepository questions, QuestionGenerator generator, EmbeddingClient embeddings,
-                            AgentTraceStore traces) {
-        this(buildModel(props.agent()), props, stack, attempts, questions, generator, embeddings, traces);
+                            AgentTraceStore traces, PromptStore prompts) {
+        this(buildModel(props.agent()), props, stack, attempts, questions, generator, embeddings, traces, prompts);
     }
 
     /** For tests: any ChatModel, e.g. a scripted fake. */
     InterviewerAgent(ChatModel model, InterviewerProperties props, StackItemRepository stack,
                      AttemptRepository attempts, QuestionRepository questions, QuestionGenerator generator,
-                     EmbeddingClient embeddings, AgentTraceStore traces) {
+                     EmbeddingClient embeddings, AgentTraceStore traces, PromptStore prompts) {
+        this.prompts = prompts;
         this.model = model;
         this.props = props.agent();
         this.modelName = props.agent().model();
@@ -125,7 +131,7 @@ public class InterviewerAgent {
             }
             OpenAiChatOptions options = ob.build();
 
-            Prompt prompt = new Prompt(List.of(new SystemMessage(SYSTEM_PROMPT), new UserMessage(contextMessage(ctx))),
+            Prompt prompt = new Prompt(List.of(new SystemMessage(systemPrompt()), new UserMessage(contextMessage(ctx))),
                     options);
             while (rounds < props.maxRounds() && tools.decision() == null) {
                 if (System.currentTimeMillis() > deadline) {
@@ -167,6 +173,14 @@ public class InterviewerAgent {
                 describe(d), tools.trace(), rounds, millis, null);
         log.info("Interviewer agent chose {} for chat {} in {} calls, {} ms", d.kind(), ctx.chatId(), rounds, millis);
         return Optional.of(d);
+    }
+
+    private String systemPrompt() {
+        try {
+            return prompts.active(PROMPT).systemPrompt();
+        } catch (RuntimeException e) {
+            return SYSTEM_PROMPT;
+        }
     }
 
     /** The short situation report the agent starts from; everything else it fetches with tools. */
