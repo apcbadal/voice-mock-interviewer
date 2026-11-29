@@ -16,6 +16,9 @@ spring:
 
   flyway:
     enabled: true
+    # Migrations hold seed JSON such as $json${"type": ...}, which Flyway would read as a ${placeholder}.
+    # No migration uses placeholders, so replacement is off.
+    placeholder-replacement: false
 
   ai:
     # Only chat is used; don't create the other OpenAI clients.
