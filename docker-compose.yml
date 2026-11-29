@@ -1,0 +1,60 @@
+# Runs everything on one OCI Always Free A1 VM (2 OCPU / 12 GB).
+# No ports are published: the bot uses Telegram long polling, so nothing needs to be reachable from outside.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16   # Postgres 16 + pgvector, multi-arch (works on Arm)
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-interviewer}
+      POSTGRES_USER: ${DB_USER:-interviewer}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-interviewer} -d ${DB_NAME:-interviewer}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  whisper:
+    build: ./docker/whisper
+    restart: unless-stopped
+    environment:
+      WHISPER_THREADS: 2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/ > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    mem_limit: 2g
+    # Using STT_PROVIDER=groq instead? Skip this service: docker compose up -d postgres piper app
+
+  piper:
+    build: ./docker/piper
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  app:
+    build: .
+    image: interviewloop-app:latest   # named so deploy/deploy.sh can roll back to the previous build
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      WHISPER_URL: http://whisper:8080
+      PIPER_URL: http://piper:5000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      piper:
+        condition: service_started
+    mem_limit: 1g
+
+volumes:
+  pgdata:

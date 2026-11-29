@@ -1,0 +1,94 @@
+spring:
+  application:
+    name: voice-mock-interviewer
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:interviewer}
+    username: ${DB_USER:interviewer}
+    password: ${DB_PASSWORD:interviewer}
+    hikari:
+      maximum-pool-size: 5
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none   # Flyway owns the schema
+
+  flyway:
+    enabled: true
+
+  ai:
+    # Only chat is used; don't create the other OpenAI clients.
+    model:
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    openai:
+      # OpenAI-compatible endpoint. Default is Groq (free tier).
+      # Gemini: https://generativelanguage.googleapis.com/v1beta/openai + completions-path /chat/completions
+      api-key: ${LLM_API_KEY}
+      base-url: ${LLM_BASE_URL:https://api.groq.com/openai}
+      chat:
+        completions-path: ${LLM_COMPLETIONS_PATH:/v1/chat/completions}
+        options:
+          model: ${LLM_MODEL:openai/gpt-oss-120b}
+          temperature: 0.3
+
+server:
+  port: 8081   # internal only (actuator health); not published by docker compose
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+interviewer:
+  work-dir: ${WORK_DIR:/tmp/interviewer}
+  bot:
+    token: ${TELEGRAM_BOT_TOKEN}
+    allowed-chat-ids: ${TELEGRAM_ALLOWED_CHAT_IDS:}
+    admin-chat-ids: ${TELEGRAM_ADMIN_CHAT_IDS:}
+    daily-answer-limit: ${DAILY_ANSWER_LIMIT:40}
+    questions-per-session: ${QUESTIONS_PER_SESSION:5}
+    max-follow-ups: ${MAX_FOLLOW_UPS:1}
+  stt:
+    provider: ${STT_PROVIDER:local}
+    whisper-url: ${WHISPER_URL:http://localhost:8080}
+    groq-api-key: ${GROQ_API_KEY:}
+  tts:
+    enabled: ${TTS_ENABLED:true}
+    piper-url: ${PIPER_URL:http://localhost:5000}
+  embedding:
+    api-key: ${GEMINI_API_KEY:}
+    model: ${EMBEDDING_MODEL:gemini-embedding-001}
+    dimensions: 768
+    duplicate-threshold: ${EMBEDDING_DUPLICATE_THRESHOLD:0.88}
+  grading:
+    response-format: ${GRADER_RESPONSE_FORMAT:json_schema}
+    temperature: ${GRADER_TEMPERATURE:0.0}
+  agent:
+    enabled: ${AGENT_ENABLED:true}
+    base-url: ${AGENT_BASE_URL:${LLM_BASE_URL:https://api.groq.com/openai}}
+    completions-path: ${AGENT_COMPLETIONS_PATH:${LLM_COMPLETIONS_PATH:/v1/chat/completions}}
+    api-key: ${AGENT_API_KEY:${LLM_API_KEY:}}
+    model: ${AGENT_MODEL:openai/gpt-oss-20b}
+    temperature: ${AGENT_TEMPERATURE:0.2}
+    reasoning-effort: ${AGENT_REASONING_EFFORT:low}
+    max-rounds: ${AGENT_MAX_ROUNDS:4}
+    timeout-seconds: ${AGENT_TIMEOUT_SECONDS:45}
+  evals:
+    delay-ms: ${EVAL_DELAY_MS:30000}
+    auto-run: ${EVAL_AUTO_RUN:true}
+  questions:
+    repeat-min-days: ${REPEAT_MIN_DAYS:5}
+    repeat-max-days: ${REPEAT_MAX_DAYS:10}
+    revision-chance: ${REVISION_CHANCE:0.2}
+    generation-context: ${GENERATION_CONTEXT:100}
+
+logging:
+  level:
+    com.apcbadal.interviewer: INFO
