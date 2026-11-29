@@ -20,6 +20,11 @@ spring:
     # No migration uses placeholders, so replacement is off.
     placeholder-replacement: false
 
+  task:
+    scheduling:
+      pool:
+        size: 3   # reminder minute job, coach, nightly learning and cleanup jobs shouldn't wait on each other
+
   ai:
     # Only chat is used; don't create the other OpenAI clients.
     model:
@@ -88,7 +93,14 @@ interviewer:
     model: ${COACH_MODEL:${LLM_MODEL:openai/gpt-oss-120b}}
     temperature: 0.4
     min-answers: ${COACH_MIN_ANSWERS:3}
-    cron: ${COACH_CRON:0 0 18 * * SUN}
+    # checked hourly; each user gets the report on Sunday at their best weekend time (18:00 if none learned)
+    cron: ${COACH_CRON:0 5 * * * *}
+    zone: Asia/Kolkata
+  reminders:
+    enabled: ${REMINDERS_ENABLED:true}
+    eval-delay-ms: ${REMINDER_EVAL_DELAY_MS:8000}
+    tick-ms: 60000
+    learn-cron: ${REMINDER_LEARN_CRON:0 30 3 * * *}
     zone: Asia/Kolkata
   evals:
     delay-ms: ${EVAL_DELAY_MS:30000}

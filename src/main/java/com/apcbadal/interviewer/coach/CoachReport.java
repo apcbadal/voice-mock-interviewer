@@ -54,11 +54,70 @@ public record CoachReport(
         return new CoachReport(headline, summary, strengths, weakAreas, cleaned, speechTip, encouragement);
     }
 
+    private static final Pattern NUMBER = Pattern.compile("\\d+(?:\\.\\d+)?");
+    private static final Pattern SENTENCE = Pattern.compile("(?<=[.!?])\\s+");
+
+    /**
+     * The Coach may only repeat numbers it was given. In the free-text fields, a sentence with a number
+     * that isn't in the brief (a made-up percentage, a total it worked out) is dropped.
+     */
+    public CoachReport withKnownNumbers(Set<String> known) {
+        return new CoachReport(onlyKnown(headline, known), onlyKnown(summary, known), strengths, weakAreas, plan,
+                onlyKnown(speechTip, known), onlyKnown(encouragement, known));
+    }
+
+    /** Every number in the brief's JSON, also rounded to whole numbers and one decimal. */
+    public static Set<String> numbersIn(String briefJson) {
+        Set<String> out = new java.util.HashSet<>(Set.of("10")); // scores are out of 10
+        var m = NUMBER.matcher(briefJson == null ? "" : briefJson);
+        while (m.find()) {
+            String n = m.group();
+            out.add(n);
+            try {
+                double d = Double.parseDouble(n);
+                out.add(String.valueOf(Math.round(d)));
+                out.add(String.format(java.util.Locale.ROOT, "%.1f", d));
+            } catch (NumberFormatException ignored) {
+                // not a number after all
+            }
+        }
+        return out;
+    }
+
+    static String onlyKnown(String text, Set<String> known) {
+        if (text == null || text.isBlank()) {
+            return text;
+        }
+        List<String> kept = new ArrayList<>();
+        for (String sentence : SENTENCE.split(text.trim())) {
+            var m = NUMBER.matcher(sentence);
+            boolean ok = true;
+            while (m.find()) {
+                if (!known.contains(m.group())) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) {
+                kept.add(sentence);
+            }
+        }
+        return String.join(" ", kept);
+    }
+
     /** The Telegram message. */
     public String toMessage() {
+        return toMessage(null);
+    }
+
+    /** With the weekly practice insight, built here from SQL numbers rather than by the model. */
+    public String toMessage(CoachBrief.Practice practice) {
         StringBuilder sb = new StringBuilder("📈 Your week of practice\n");
         if (!headline.isBlank()) {
             sb.append(headline).append("\n");
+        }
+        if (practice != null) {
+            sb.append("\n").append(practiceBlock(practice));
         }
         if (!summary.isBlank()) {
             sb.append("\n").append(summary).append("\n");
@@ -96,8 +155,49 @@ public record CoachReport(
         if (!encouragement.isBlank()) {
             sb.append("\n").append(encouragement).append("\n");
         }
-        sb.append("\nA new report comes every Sunday evening. /report off stops them.");
+        sb.append("\nA new report comes every Sunday. /report off stops them.");
         return sb.toString();
+    }
+
+    static String practiceBlock(CoachBrief.Practice p) {
+        StringBuilder sb = new StringBuilder("🗓 Practice habits\n");
+        sb.append("Sessions: ").append(p.sessionsThisWeek()).append(" this week (")
+                .append(p.sessionsPreviousWeek()).append(" the week before)\n");
+        if (p.streakDays() > 0) {
+            sb.append("Streak: ").append(p.streakDays()).append(p.streakDays() == 1 ? " day\n" : " days in a row\n");
+        }
+        if (p.bestTime() != null) {
+            sb.append("Best time: ").append(p.bestTime()).append("\n");
+        }
+        if (p.weakestTopic() != null) {
+            sb.append("Weakest topic: ").append(p.weakestTopic());
+            if (p.weakestAverage() != null) {
+                sb.append(" (average ").append(p.weakestAverage()).append("/10)");
+            }
+            sb.append("\n");
+        }
+        sb.append("Tip: ").append(practiceTip(p)).append("\n");
+        return sb.toString();
+    }
+
+    /** One suggestion, picked by rules from the numbers. */
+    static String practiceTip(CoachBrief.Practice p) {
+        boolean manual = "MANUAL".equals(p.reminderMode());
+        if ("OFF".equals(p.reminderMode()) || (manual && !p.hasReminders())) {
+            return p.bestTime() != null
+                    ? "You practise most " + p.bestTime() + ". Send /reminders and I'll nudge you then."
+                    : "A reminder helps practice happen. Send /reminders to set one.";
+        }
+        if (manual && p.bestTime() != null) {
+            return "You practise most " + p.bestTime() + ". Smart suggest in /reminders can move your reminders there.";
+        }
+        if (p.sessionsThisWeek() < p.sessionsPreviousWeek()) {
+            return "Fewer sessions than last week. One short /interview today gets you back on track.";
+        }
+        if (p.weakestTopic() != null) {
+            return "Start next week with /focus " + p.weakestTopic() + ".";
+        }
+        return "Keep it going: a 3-question round takes about 10 minutes.";
     }
 
     private static String text(String s) {

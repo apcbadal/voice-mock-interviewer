@@ -18,6 +18,7 @@ public record InterviewerProperties(
         @DefaultValue Evals evals,
         @DefaultValue Agent agent,
         @DefaultValue Coach coach,
+        @DefaultValue Reminders reminders,
         @DefaultValue("/tmp/interviewer") String workDir) {
 
     /**
@@ -67,6 +68,16 @@ public record InterviewerProperties(
             @DefaultValue("0.4") double temperature,
             @DefaultValue("3") int minAnswers,
             @DefaultValue("20000") long delayMs) {
+    }
+
+    /**
+     * Practice reminders. The minute job sends due reminders; the nightly job learns practice times.
+     * Plain-language scheduling uses the agent model and is gated by the reminder eval.
+     * evalDelayMs: pause between eval cases, to stay inside Groq's free per-minute limits.
+     */
+    public record Reminders(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("8000") long evalDelayMs) {
     }
 
     /** Gemini embeddings used for semantic duplicate detection. Disabled when the key is empty. */

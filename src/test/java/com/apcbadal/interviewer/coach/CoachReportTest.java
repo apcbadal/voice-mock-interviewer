@@ -50,7 +50,7 @@ class CoachReportTest {
     @Test
     void briefSerialisesDatesAsTextAndTopicsCanBeFocused() {
         CoachAgent agent = new CoachAgent(null, null, new InterviewerProperties(null, null, null, null, null,
-                null, null, null, new InterviewerProperties.Coach(true, "m", 0.4, 3, 0), "/tmp"));
+                null, null, null, new InterviewerProperties.Coach(true, "m", 0.4, 3, 0), null, "/tmp"));
         CoachBrief brief = new CoachBrief(Instant.parse("2026-11-22T12:30:00Z"), Instant.parse("2026-11-29T12:30:00Z"),
                 "Backend", "5-8", List.of("kafka", "spring-boot"),
                 new Week(3, 12, 6.1, 2.5, 140), new Week(1, 4, 5.0, 3.0, 132),
@@ -66,7 +66,7 @@ class CoachReportTest {
     @Test
     void parsesAReportWrappedInText() {
         CoachAgent agent = new CoachAgent(null, null, new InterviewerProperties(null, null, null, null, null,
-                null, null, null, new InterviewerProperties.Coach(true, "m", 0.4, 3, 0), "/tmp"));
+                null, null, null, new InterviewerProperties.Coach(true, "m", 0.4, 3, 0), null, "/tmp"));
         CoachReport r = agent.parse("Here you go:\n```json\n{\"headline\":\"h\",\"summary\":\"s\",\"strengths\":[],"
                 + "\"weakAreas\":[],\"plan\":[],\"speechTip\":\"\",\"encouragement\":\"e\"}\n```");
         assertEquals("h", r.headline());

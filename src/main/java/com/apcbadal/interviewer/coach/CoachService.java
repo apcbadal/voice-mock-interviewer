@@ -1,7 +1,10 @@
 package com.apcbadal.interviewer.coach;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -16,6 +19,8 @@ import com.apcbadal.interviewer.bot.BotMessenger;
 import com.apcbadal.interviewer.config.InterviewerProperties;
 import com.apcbadal.interviewer.domain.UserProfile;
 import com.apcbadal.interviewer.profile.ProfileService;
+import com.apcbadal.interviewer.reminders.PracticeStats;
+import com.apcbadal.interviewer.reminders.ReminderSettings;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -31,6 +36,7 @@ public class CoachService {
 
     private static final Logger log = LoggerFactory.getLogger(CoachService.class);
     private static final Duration ON_DEMAND_REUSE = Duration.ofHours(20);
+    static final int DEFAULT_HOUR = 18;
 
     private final CoachBriefBuilder briefs;
     private final CoachAgent coach;
@@ -38,12 +44,14 @@ public class CoachService {
     private final ProfileService profiles;
     private final BotMessenger bot;
     private final InterviewerProperties.Coach props;
+    private final PracticeStats practice;
     private final ObjectMapper json = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> new Thread(r, "coach"));
 
     public CoachService(CoachBriefBuilder briefs, CoachAgent coach, CoachStore store, ProfileService profiles,
-                        BotMessenger bot, InterviewerProperties props) {
+                        BotMessenger bot, InterviewerProperties props, PracticeStats practice) {
+        this.practice = practice;
         this.briefs = briefs;
         this.coach = coach;
         this.store = store;
@@ -57,14 +65,22 @@ public class CoachService {
         worker.shutdownNow();
     }
 
-    /** Sunday 18:00 India time by default (COACH_CRON). */
-    @Scheduled(cron = "${interviewer.coach.cron:0 0 18 * * SUN}", zone = "${interviewer.coach.zone:Asia/Kolkata}")
+    /**
+     * Runs hourly (COACH_CRON). Each user gets the weekly report on Sunday in their own time zone, at
+     * their best weekend practice time if one was learned, else at 18:00, and never in quiet hours.
+     */
+    @Scheduled(cron = "${interviewer.coach.cron:0 5 * * * *}", zone = "${interviewer.coach.zone:Asia/Kolkata}")
     public void weekly() {
         if (!props.enabled()) {
             return;
         }
         worker.submit(() -> {
-            List<Long> due = store.dueForWeeklyReport(props.minAnswers(), Instant.now().minus(CoachBriefBuilder.WEEK));
+            Instant now = Instant.now();
+            List<Long> due = store.dueForWeeklyReport(props.minAnswers(), now.minus(CoachBriefBuilder.WEEK)).stream()
+                    .filter(chatId -> sendsNow(chatId, now)).toList();
+            if (due.isEmpty()) {
+                return;
+            }
             log.info("Coach: weekly reports for {} user(s)", due.size());
             for (long chatId : due) {
                 try {
@@ -80,6 +96,19 @@ public class CoachService {
         });
     }
 
+    /** Sunday, local time at or after the user's send hour, outside quiet hours. */
+    private boolean sendsNow(long chatId, Instant now) {
+        try {
+            ReminderSettings s = practice.settings(chatId);
+            ZonedDateTime local = now.atZone(s.zone());
+            int hour = practice.bestWeekendTime(chatId).map(LocalTime::getHour).orElse(DEFAULT_HOUR);
+            return local.getDayOfWeek() == DayOfWeek.SUNDAY && local.getHour() >= hour
+                    && !s.quiet().contains(local.toLocalTime());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** /report, /report on, /report off. */
     public void command(long chatId, String arg) {
         String a = arg == null ? "" : arg.trim().toLowerCase();
@@ -90,7 +119,8 @@ public class CoachService {
         }
         if (a.equals("on")) {
             store.setWeeklyReport(chatId, true);
-            bot.text(chatId, "Weekly reports are on. You'll get one every Sunday evening after a week with practice.");
+            bot.text(chatId, "Weekly reports are on. You'll get one every Sunday after a week with practice, "
+                    + "at your best weekend practice time (or 6 pm).");
             return;
         }
         if (!props.enabled()) {
@@ -129,7 +159,7 @@ public class CoachService {
         CoachAgent.Written w = coach.write(brief);
         store.save(chatId, kind, brief.from(), brief.to(), w.model(), w.promptVersion(),
                 coach.toJson(brief), coach.toJson(w.report()));
-        bot.text(chatId, w.report().toMessage());
+        bot.text(chatId, w.report().toMessage(brief.practice()));
         return true;
     }
 }
