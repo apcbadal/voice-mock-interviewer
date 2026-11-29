@@ -25,6 +25,7 @@ import com.apcbadal.interviewer.evals.GoldenService;
 import com.apcbadal.interviewer.prompt.PromptStore;
 import com.apcbadal.interviewer.prompt.PromptValidator;
 import com.apcbadal.interviewer.prompt.PromptVersion;
+import com.apcbadal.interviewer.reminders.ReminderEvalService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -49,12 +50,15 @@ public class AdminCommands {
     private final EvalService evals;
     private final EvalStore evalStore;
     private final PromptStore prompts;
+    private final ReminderEvalService reminderEvals;
     private final Path workDir;
     private final ObjectMapper json = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private final PromptValidator validator = new PromptValidator(json);
 
     public AdminCommands(InterviewerProperties props, BotMessenger bot, GoldenService golden, EvalService evals,
-                         EvalStore evalStore, PromptStore prompts, @Qualifier("workDir") Path workDir) {
+                         EvalStore evalStore, PromptStore prompts, ReminderEvalService reminderEvals,
+                         @Qualifier("workDir") Path workDir) {
+        this.reminderEvals = reminderEvals;
         this.admins = props.bot().adminChatIdSet();
         this.bot = bot;
         this.golden = golden;
@@ -81,6 +85,7 @@ public class AdminCommands {
             case "/prompts" -> listPrompts(chatId);
             case "/prompt" -> exportPrompt(chatId, arg);
             case "/promote" -> promote(chatId, arg);
+            case "/evalreminders" -> bot.text(chatId, reminderEvals.start(chatId));
             default -> {
                 return false;
             }
@@ -110,6 +115,7 @@ public class AdminCommands {
                 /prompts  grader prompt versions
                 /prompt [v]  get a version as a JSON file to edit
                 /promote v [force]  make a version live
+                /evalreminders  check plain-language reminders (English + Hinglish); 95% switches them on for everyone
 
                 To change the grader prompt: /prompt, edit the file, send it back here. \
                 It is checked and saved as a candidate, evaluated automatically, and goes live only when you /promote it.
@@ -240,7 +246,11 @@ public class AdminCommands {
 
     private String overallMae(EvalRun r) {
         try {
-            JsonNode mae = r.metricsJson() == null ? null : json.readTree(r.metricsJson()).path("overall").path("mae");
+            JsonNode metrics = r.metricsJson() == null ? null : json.readTree(r.metricsJson());
+            if (metrics != null && "reminders".equals(metrics.path("kind").asText())) {
+                return " · reminders " + metrics.path("correct").asInt() + "/" + metrics.path("total").asInt();
+            }
+            JsonNode mae = metrics == null ? null : metrics.path("overall").path("mae");
             return mae != null && mae.isNumber() ? " · overall MAE " + String.format("%.2f", mae.asDouble()) : "";
         } catch (Exception e) {
             return "";

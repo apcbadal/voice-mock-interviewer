@@ -241,7 +241,7 @@ public class InterviewerAgent {
     }
 
     /** The agent can use a different provider and model from the grader, e.g. a smaller, cheaper one. */
-    private static ChatModel buildModel(InterviewerProperties.Agent a) {
+    public static ChatModel buildModel(InterviewerProperties.Agent a) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(10));
         factory.setReadTimeout(Duration.ofSeconds(30));

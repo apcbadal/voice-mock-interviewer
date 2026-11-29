@@ -15,6 +15,8 @@ import com.apcbadal.interviewer.coach.CoachBrief.TopicResult;
 import com.apcbadal.interviewer.coach.CoachBrief.Week;
 import com.apcbadal.interviewer.domain.StackItem;
 import com.apcbadal.interviewer.domain.UserProfile;
+import com.apcbadal.interviewer.reminders.PracticeStats;
+import com.apcbadal.interviewer.reminders.ReminderSettings;
 import com.apcbadal.interviewer.repo.StackItemRepository;
 
 /** Builds the Coach's handoff from the attempts table: aggregates only, computed in SQL. */
@@ -28,9 +30,12 @@ public class CoachBriefBuilder {
     private final JdbcTemplate jdbc;
     private final StackItemRepository stack;
 
-    public CoachBriefBuilder(JdbcTemplate jdbc, StackItemRepository stack) {
+    private final PracticeStats practice;
+
+    public CoachBriefBuilder(JdbcTemplate jdbc, StackItemRepository stack, PracticeStats practice) {
         this.jdbc = jdbc;
         this.stack = stack;
+        this.practice = practice;
     }
 
     public CoachBrief build(long chatId, UserProfile profile, Instant to) {
@@ -64,7 +69,25 @@ public class CoachBriefBuilder {
         return new CoachBrief(from, to,
                 profile == null ? null : profile.roleEnum().label(),
                 profile == null ? null : profile.getLevel(),
-                stackTopics, week(chatId, from, to), week(chatId, from.minus(WEEK), from), topics, missed);
+                stackTopics, week(chatId, from, to), week(chatId, from.minus(WEEK), from), topics, missed,
+                practice(chatId, from, to));
+    }
+
+    /** Practice habits; a failure here never stops the report. */
+    private CoachBrief.Practice practice(long chatId, Instant from, Instant to) {
+        try {
+            ReminderSettings s = practice.settings(chatId);
+            var weakest = practice.weakestTopic(chatId, to);
+            return new CoachBrief.Practice(practice.sessionsBetween(chatId, from, to),
+                    practice.sessionsBetween(chatId, from.minus(WEEK), from),
+                    practice.streakDays(chatId, s.zone(), to),
+                    practice.bestTime(chatId).orElse(null),
+                    weakest.map(PracticeStats.Weakest::topic).orElse(null),
+                    weakest.map(PracticeStats.Weakest::average).orElse(null),
+                    s.mode().name(), practice.hasReminders(chatId));
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private Week week(long chatId, Instant from, Instant to) {

@@ -62,7 +62,8 @@ public class CoachAgent {
             log.warn("Coach strict schema rejected ({}), retrying without a response format", m.lines().findFirst().orElse(""));
             content = call(p, user, false);
         }
-        CoachReport report = parse(content).withValidCommands(knownTopics(brief));
+        CoachReport report = parse(content).withValidCommands(knownTopics(brief))
+                .withKnownNumbers(CoachReport.numbersIn(toJson(brief)));
         return new Written(report, p.version(), props.model());
     }
 

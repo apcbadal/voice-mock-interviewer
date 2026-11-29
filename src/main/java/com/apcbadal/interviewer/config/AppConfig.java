@@ -24,6 +24,12 @@ public class AppConfig {
         return new OkHttpTelegramClient(props.bot().token());
     }
 
+    /** One clock for scheduling code, so tests can fix the time. */
+    @Bean
+    java.time.Clock clock() {
+        return java.time.Clock.systemUTC();
+    }
+
     @Bean
     ChatClient chatClient(ChatClient.Builder builder) {
         return builder.build();

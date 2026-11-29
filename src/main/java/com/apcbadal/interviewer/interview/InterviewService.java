@@ -34,6 +34,7 @@ import com.apcbadal.interviewer.profile.ProfileService;
 import com.apcbadal.interviewer.profile.StackCatalog;
 import com.apcbadal.interviewer.profile.TopicNormalizer;
 import com.apcbadal.interviewer.profile.TopicNormalizer.Topic;
+import com.apcbadal.interviewer.reminders.ActivityLog;
 import com.apcbadal.interviewer.repo.AttemptRepository;
 import com.apcbadal.interviewer.repo.QuestionRepository;
 import com.apcbadal.interviewer.repo.SessionRepository;
@@ -69,12 +70,15 @@ public class InterviewService {
     private final Set<Long> adminChats;
     private final AgentTraceStore agentTraces;
 
+    private final ActivityLog activity;
+
     public InterviewService(SessionRepository sessions, AttemptRepository attempts, QuestionRepository questions,
                             QuestionPicker picker, AnswerOrchestrator orchestrator, SpeechToText stt, AudioConverter audio,
                             BotMessenger bot, ProfileService profiles, TopicNormalizer normalizer,
                             UsageLimiter limiter, TutorService tutor, InterviewerProperties props,
-                            AgentTraceStore agentTraces) {
+                            AgentTraceStore agentTraces, ActivityLog activity) {
         this.agentTraces = agentTraces;
+        this.activity = activity;
         this.sessions = sessions;
         this.attempts = attempts;
         this.questions = questions;
@@ -104,6 +108,8 @@ public class InterviewService {
                 /stack add kafka secondary — add or re-rank technologies
                 /level 5-8 — years of experience
                 /name — change the name I call you
+                /reminders — practice reminders: Manual, Smart or Off, quiet hours, time zone
+                   or just say "remind me weekdays at 9:30 pm" / "no reminders this weekend"
                 /topics · /stats · /why · /report · /skip · /stop · /setup
                 /deleteme — permanently delete your data
 
@@ -242,6 +248,7 @@ public class InterviewService {
         String startRung = DifficultyLadder.start(p.getLevel());
         InterviewSession session = sessions.save(
                 new InterviewSession(chatId, focusTopic, focusCategory, n, startRung));
+        activity.sessionStarted(chatId, session.getId());
         bot.text(chatId, "Starting a " + session.focusLabel() + " interview: " + n + " question" + (n == 1 ? "" : "s")
                 + ". I'll start " + startRung + " and adjust to how you answer. /stop ends it any time." + capNote);
         askNext(session);
@@ -487,6 +494,7 @@ public class InterviewService {
             bot.text(session.getChatId(), "Interview ended. No answers recorded this time.");
             return;
         }
+        activity.sessionCompleted(session.getChatId(), session.getId());
         double avg = done.stream().mapToInt(Attempt::getOverall).average().orElse(0);
         int fillers = done.stream().mapToInt(Attempt::getFillerCount).sum();
         Attempt best = done.stream().max((a, b) -> Integer.compare(a.getOverall(), b.getOverall())).orElseThrow();
@@ -551,6 +559,11 @@ public class InterviewService {
             return;
         }
         bot.text(chatId, AgentExplainer.explain(t.get()));
+    }
+
+    /** True while a question is waiting for an answer, so free text is an answer, not a request. */
+    public boolean awaitingAnswer(long chatId) {
+        return activeSession(chatId).map(sess -> sess.getCurrentQuestion() != null).orElse(false);
     }
 
     private Optional<InterviewSession> activeSession(long chatId) {

@@ -23,6 +23,7 @@ import com.apcbadal.interviewer.domain.Role;
 import com.apcbadal.interviewer.domain.StackItem;
 import com.apcbadal.interviewer.domain.UserProfile;
 import com.apcbadal.interviewer.profile.OnboardingFlow.Step;
+import com.apcbadal.interviewer.reminders.ReminderStore;
 import com.apcbadal.interviewer.repo.AttemptRepository;
 import com.apcbadal.interviewer.repo.SessionRepository;
 import com.apcbadal.interviewer.repo.StackItemRepository;
@@ -51,10 +52,13 @@ public class ProfileService {
 
     private final AgentTraceStore agentTraces;
     private final CoachStore coachReports;
+    private final ReminderStore reminders;
 
     public ProfileService(UserProfileRepository profiles, StackItemRepository stack, AttemptRepository attempts,
                           SessionRepository sessions, TutorRepository tutor, TopicNormalizer normalizer,
-                          BotMessenger bot, AgentTraceStore agentTraces, CoachStore coachReports) {
+                          BotMessenger bot, AgentTraceStore agentTraces, CoachStore coachReports,
+                          ReminderStore reminders) {
+        this.reminders = reminders;
         this.agentTraces = agentTraces;
         this.coachReports = coachReports;
         this.profiles = profiles;
@@ -396,6 +400,7 @@ public class ProfileService {
     public void deleteAll(long chatId) {
         agentTraces.deleteByChatId(chatId);
         coachReports.deleteByChatId(chatId);
+        reminders.deleteByChatId(chatId);
         attempts.deleteByChatId(chatId);
         sessions.deleteByChatId(chatId);
         tutor.deleteByChatId(chatId);

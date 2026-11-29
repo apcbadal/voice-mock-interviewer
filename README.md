@@ -71,6 +71,8 @@ long polling.
 | `/level 5-8`                     | Years of experience: 0-2, 3-5, 5-8, 8+                         |
 | `/name Priya`                    | Change the name the bot uses                                   |
 | `/ask How does Kafka keep order?` | Ask the AI a question (or just type/speak it outside an interview) |
+| `/reminders`                     | Reminder mode (Manual, Smart suggest, Smart auto, Off), quiet hours, time zone |
+| "remind me weekdays at 9:30 pm"  | Plain-language reminders: set, move, pause, delete, show       |
 | `/deleteme`                      | Permanently delete your data                                   |
 | `/topics`, `/stats`, `/skip`, `/stop` | Topics, scores by area, skip, end with summary            |
 
@@ -245,6 +247,53 @@ last one to the user: which tools were called, with what, and the agent's reason
 Set `AGENT_ENABLED=false` to go back to rules only. Set `COACH_ENABLED=false` to turn the weekly reports off for everyone. `AGENT_MODEL`, `AGENT_BASE_URL` and
 `AGENT_API_KEY` point the agent at another provider (Gemini, Claude) without touching the grader.
 
+## Practice reminders
+
+`/reminders` shows the mode and lets the user pick one of four:
+
+| Mode | What happens |
+|---|---|
+| Manual (default) | Reminders at the times the user sets |
+| Smart suggest | Learns when the user actually practises and proposes new times (Accept / Keep current / Choose other) |
+| Smart auto | Same learning, but moves the times itself and sends an Undo that works for 24 hours |
+| Off | Nothing is sent; times are kept |
+
+Quiet hours (default 11 pm–7 am) and time zone (default Asia/Kolkata) apply in every mode, and
+nothing is ever sent inside quiet hours. Each reminder names the user's weakest topic and has
+Start now, a focus button for that topic, Snooze 30m and Skip today.
+
+**Plain language (Manual mode).** Outside an interview, a message about reminders goes to a small
+tool-calling agent (`reminders` package, gpt-oss-20b at temperature 0). English and Hinglish both work:
+"remind me weekdays at 9:30 pm", "Sunday 10 am and Wednesday 8 pm", "move my Friday reminder to 11 pm",
+"is weekend reminder mat bhejna", "saare reminders hata do". The model only picks tools
+(`set_reminder`, `update_reminder`, `delete_reminder`, `list_reminders`, `pause_reminders`,
+`resume_reminders`, `ask_clarification`, `set_quiet_hours`, `set_timezone`, `show_settings`); the backend
+checks days, `HH:mm`, dates and quiet hours, and is the only code that writes. An unclear time gets one
+question with buttons. A time inside quiet hours is refused with the nearest allowed one offered.
+After every change the full schedule is repeated. In a smart mode, a new time asks whether to keep it
+as a fixed anchor or switch to Manual. Pauses end by themselves.
+
+The system prompt and tool definitions are the same for every user and come first, so Groq's
+automatic prompt caching can reuse them; the date, settings and schedule come after.
+
+**Release gate.** `reminder_eval_cases` (jsonb, 37 English and Hinglish cases) is run by the admin
+command `/evalreminders`: each case runs the real model with dry-run tools and compares the calls.
+At 95% or better, plain-language reminders switch on for everyone (`app_settings` key `reminders.nl`).
+Until then only admins can use them and everyone else gets the settings screen. Runs are stored in
+`eval_runs` like the grader evals.
+
+**Smart mode.** `activity_event` logs reminders sent, sessions started and completed, snoozes, skips
+and reminders ignored for an hour, in every mode. Every night `SlotLearner` (plain Java, no LLM) finds the
+top one or two hours for weekdays and weekends from the last 28 days of completed sessions, weighted
+toward recent days; an hour needs 3 sessions. A slot whose last 3 reminders were ignored is marked
+weak and the next one is used; a slot that keeps getting snoozed by the same amount moves by that much.
+Anchors are never removed. Smart mode needs 7 days of history and changes the schedule at most once a
+week. Until it has learned something, the manual times are used.
+
+**Weekly insight.** The Coach's Sunday report now starts with practice habits built from SQL: sessions
+this week and last, streak, best time, weakest topic and one tip. It goes out at the user's best
+weekend time. Sentences in the Coach's own text with numbers that aren't in its brief are dropped.
+
 ## CI/CD (GitHub Actions)
 
 `.github/workflows/ci-cd.yml` has two jobs:
@@ -334,13 +383,13 @@ about 15 minutes and roughly 100K tokens of the 200K-a-day Groq quota.
 
 ### Tests
 
-The unit tests check prompt rendering, the prompt validator, the eval metrics and gates, and the
-interviewer agent's rules, all offline. The eval itself runs on the server, because the golden set
+The unit tests check prompt rendering, the prompt validator, the eval metrics and gates, the
+interviewer agent's rules, and the reminder rules (quiet hours, tool validation, the slot learner on
+synthetic users who are consistent, shifting, ignoring, snoozing or sparse), all offline. The eval itself runs on the server, because the golden set
 lives in the production database.
 
 ## Ideas for next steps
 
 - `/drill` mode: only questions you scored under 6 on
-- Weekly progress message (Spring `@Scheduled`)
 - Let the LLM generate new questions for a topic, stored after you approve them
 - Pause detection (ffmpeg `silencedetect`) added to the delivery feedback

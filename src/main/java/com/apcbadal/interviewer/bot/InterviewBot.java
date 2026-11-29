@@ -23,6 +23,7 @@ import com.apcbadal.interviewer.domain.UserProfile;
 import com.apcbadal.interviewer.evals.GoldenService;
 import com.apcbadal.interviewer.interview.InterviewService;
 import com.apcbadal.interviewer.profile.ProfileService;
+import com.apcbadal.interviewer.reminders.ReminderService;
 import com.apcbadal.interviewer.tutor.TutorService;
 
 import jakarta.annotation.PreDestroy;
@@ -45,13 +46,15 @@ public class InterviewBot implements SpringLongPollingBot, LongPollingUpdateCons
     private final AdminCommands admin;
     private final CoachService coach;
     private final GoldenService golden;
+    private final ReminderService reminders;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final ConcurrentHashMap<Long, ReentrantLock> chatLocks = new ConcurrentHashMap<>();
 
     public InterviewBot(InterviewerProperties props, InterviewService interviews, ProfileService profiles,
                         TutorService tutor, BotMessenger messenger, AdminCommands admin, GoldenService golden,
-                        CoachService coach) {
+                        CoachService coach, ReminderService reminders) {
         this.coach = coach;
+        this.reminders = reminders;
         this.props = props;
         this.allowedChats = props.bot().allowedChatIdSet();
         this.interviews = interviews;
@@ -176,6 +179,8 @@ public class InterviewBot implements SpringLongPollingBot, LongPollingUpdateCons
             interviews.flag(chatId, Long.parseLong(data.substring(5)));
         } else if (data.equals("setup")) {
             profiles.startOnboarding(chatId, name);
+        } else if (ReminderService.handles(data)) {
+            reminders.onCallback(chatId, data);
         } else if (admin.isAdmin(chatId)) {
             if (data.startsWith("gold:")) {
                 golden.addFromAttempt(chatId, Long.parseLong(data.substring(5)));
@@ -195,6 +200,10 @@ public class InterviewBot implements SpringLongPollingBot, LongPollingUpdateCons
                 return;
             }
             if (interviews.onTypedCount(chatId, text) || profiles.onTypedInput(chatId, text)) {
+                return;
+            }
+            // outside an interview question, reminder requests ("remind me weekdays at 9:30 pm") go to reminders
+            if (!interviews.awaitingAnswer(chatId) && reminders.onText(chatId, text)) {
                 return;
             }
             interviews.onTextAnswer(chatId, text);
@@ -240,6 +249,7 @@ public class InterviewBot implements SpringLongPollingBot, LongPollingUpdateCons
             case "/stats" -> interviews.stats(chatId);
             case "/why" -> interviews.why(chatId);
             case "/report" -> coach.command(chatId, arg);
+            case "/reminders", "/reminder" -> reminders.showSettings(chatId, null);
             default -> {
                 if (!admin.handle(chatId, command, arg)) {
                     messenger.text(chatId, "Unknown command. Send /help.");
