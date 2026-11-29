@@ -17,6 +17,7 @@ public record InterviewerProperties(
         @DefaultValue Grading grading,
         @DefaultValue Evals evals,
         @DefaultValue Agent agent,
+        @DefaultValue Coach coach,
         @DefaultValue("/tmp/interviewer") String workDir) {
 
     /**
@@ -54,6 +55,18 @@ public record InterviewerProperties(
             @DefaultValue("low") String reasoningEffort,
             @DefaultValue("4") int maxRounds,
             @DefaultValue("45") int timeoutSeconds) {
+    }
+
+    /**
+     * The Coach writes each user's weekly weak-areas report (Sunday 18:00 India time by default).
+     * minAnswers: answers needed in the week to get a report. delayMs: pause between users.
+     */
+    public record Coach(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("openai/gpt-oss-120b") String model,
+            @DefaultValue("0.4") double temperature,
+            @DefaultValue("3") int minAnswers,
+            @DefaultValue("20000") long delayMs) {
     }
 
     /** Gemini embeddings used for semantic duplicate detection. Disabled when the key is empty. */

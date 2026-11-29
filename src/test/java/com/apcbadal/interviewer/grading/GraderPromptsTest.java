@@ -75,7 +75,7 @@ public class GraderPromptsTest {
         AnswerGrader grader = new AnswerGrader(null, null, new com.apcbadal.interviewer.config.InterviewerProperties(
                 null, null, null, null, null,
                 new com.apcbadal.interviewer.config.InterviewerProperties.Grading("json_object", 0.0),
-                null, null, "/tmp"));
+                null, null, null, "/tmp"));
         Grade g = grader.parse("""
                 ```json
                 {"correctness":12,"depth":5,"clarity":6,"overall":0,"coveredPoints":[],"missedPoints":["x"],

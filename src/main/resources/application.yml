@@ -83,6 +83,13 @@ interviewer:
     reasoning-effort: ${AGENT_REASONING_EFFORT:low}
     max-rounds: ${AGENT_MAX_ROUNDS:4}
     timeout-seconds: ${AGENT_TIMEOUT_SECONDS:45}
+  coach:
+    enabled: ${COACH_ENABLED:true}
+    model: ${COACH_MODEL:${LLM_MODEL:openai/gpt-oss-120b}}
+    temperature: 0.4
+    min-answers: ${COACH_MIN_ANSWERS:3}
+    cron: ${COACH_CRON:0 0 18 * * SUN}
+    zone: Asia/Kolkata
   evals:
     delay-ms: ${EVAL_DELAY_MS:30000}
     auto-run: ${EVAL_AUTO_RUN:true}

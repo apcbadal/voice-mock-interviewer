@@ -17,6 +17,7 @@ import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.message.Message;
 
 import com.apcbadal.interviewer.admin.AdminCommands;
+import com.apcbadal.interviewer.coach.CoachService;
 import com.apcbadal.interviewer.config.InterviewerProperties;
 import com.apcbadal.interviewer.domain.UserProfile;
 import com.apcbadal.interviewer.evals.GoldenService;
@@ -42,12 +43,15 @@ public class InterviewBot implements SpringLongPollingBot, LongPollingUpdateCons
     private final TutorService tutor;
     private final BotMessenger messenger;
     private final AdminCommands admin;
+    private final CoachService coach;
     private final GoldenService golden;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final ConcurrentHashMap<Long, ReentrantLock> chatLocks = new ConcurrentHashMap<>();
 
     public InterviewBot(InterviewerProperties props, InterviewService interviews, ProfileService profiles,
-                        TutorService tutor, BotMessenger messenger, AdminCommands admin, GoldenService golden) {
+                        TutorService tutor, BotMessenger messenger, AdminCommands admin, GoldenService golden,
+                        CoachService coach) {
+        this.coach = coach;
         this.props = props;
         this.allowedChats = props.bot().allowedChatIdSet();
         this.interviews = interviews;
@@ -235,6 +239,7 @@ public class InterviewBot implements SpringLongPollingBot, LongPollingUpdateCons
             case "/topics" -> interviews.topics(chatId);
             case "/stats" -> interviews.stats(chatId);
             case "/why" -> interviews.why(chatId);
+            case "/report" -> coach.command(chatId, arg);
             default -> {
                 if (!admin.handle(chatId, command, arg)) {
                     messenger.text(chatId, "Unknown command. Send /help.");

@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.apcbadal.interviewer.agent.AgentTraceStore;
 import com.apcbadal.interviewer.bot.BotMessenger;
+import com.apcbadal.interviewer.coach.CoachStore;
 import com.apcbadal.interviewer.bot.BotMessenger.Button;
 import com.apcbadal.interviewer.domain.Category;
 import com.apcbadal.interviewer.domain.Role;
@@ -49,11 +50,13 @@ public class ProfileService {
     private final BotMessenger bot;
 
     private final AgentTraceStore agentTraces;
+    private final CoachStore coachReports;
 
     public ProfileService(UserProfileRepository profiles, StackItemRepository stack, AttemptRepository attempts,
                           SessionRepository sessions, TutorRepository tutor, TopicNormalizer normalizer,
-                          BotMessenger bot, AgentTraceStore agentTraces) {
+                          BotMessenger bot, AgentTraceStore agentTraces, CoachStore coachReports) {
         this.agentTraces = agentTraces;
+        this.coachReports = coachReports;
         this.profiles = profiles;
         this.stack = stack;
         this.attempts = attempts;
@@ -392,6 +395,7 @@ public class ProfileService {
     @Transactional
     public void deleteAll(long chatId) {
         agentTraces.deleteByChatId(chatId);
+        coachReports.deleteByChatId(chatId);
         attempts.deleteByChatId(chatId);
         sessions.deleteByChatId(chatId);
         tutor.deleteByChatId(chatId);

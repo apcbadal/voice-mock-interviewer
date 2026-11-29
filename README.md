@@ -175,6 +175,41 @@ Create `src/main/resources/db/migration/V3__more_questions.sql` with more `INSER
 rows (new ids, a `topic`, a `difficulty` of easy/medium/hard, the question and 3–6 `key_points`).
 Key points are the grading rubric, so the more specific they are, the better the feedback.
 
+## Agents and orchestration
+
+Three agents, each with one job and only the context it needs. They never call each other: the
+orchestrators pass typed handoffs between them (`orchestration/Handoffs.java`).
+
+```mermaid
+flowchart LR
+    U([Voice answer]) --> O1{{AnswerOrchestrator}}
+    O1 -- "question, key points,<br/>transcript, level" --> G[Grader]
+    G -- grade --> DB[(Postgres)]
+    O1 -- "grade + interview so far" --> I[Interviewer agent]
+    I -- "follow-up / next question" --> U
+    S{{CoachService<br/>Sundays 18:00 IST}} -- "7-day aggregates:<br/>scores by topic, missed points" --> C[Coach]
+    DB --> S
+    C -- weekly report --> U
+```
+
+| Agent | Sees | Never sees | Output |
+|---|---|---|---|
+| Grader | question, key points, transcript, role, level | why the Interviewer chose the question, its notes, its tool calls | scores, missed points, feedback |
+| Interviewer | the grade, interview progress, weak topics (tools) | the Coach's reports | the next step |
+| Coach | 7 days of scores by topic, recurring missed points, speech stats | transcripts, question text, either agent's reasoning | weak-areas report and plan |
+
+The Grader is isolated on purpose: if it knew the Interviewer picked a question "to probe a weak
+spot", it could score the answer lower to match. `AgentIsolationTest` fails the build if the Grader's
+input gains a field, or if the grading or coach packages import another agent's code.
+
+**The Coach** writes a short report every Sunday evening for each user who answered at least 3
+questions that week: weak areas with evidence from their numbers, a practice exercise for each, and
+a plan of `/focus` commands for next week. Commands it suggests are checked against the user's real
+topics before they are shown. `/report` asks for one now, `/report off` stops the weekly message.
+Each report is stored in `coach_reports` with the brief it was written from, both as jsonb.
+
+All three prompts live in `prompt_versions` (`grader`, `interviewer`, `coach`).
+
 ## Interviewer agent
 
 After each graded answer, an agent decides what happens next: a follow-up, a harder or easier
@@ -207,7 +242,7 @@ choice after the last one, are always rule-based.
 Every decision is stored in `agent_decisions` with the full tool trace as jsonb. `/why` shows the
 last one to the user: which tools were called, with what, and the agent's reason.
 
-Set `AGENT_ENABLED=false` to go back to rules only. `AGENT_MODEL`, `AGENT_BASE_URL` and
+Set `AGENT_ENABLED=false` to go back to rules only. Set `COACH_ENABLED=false` to turn the weekly reports off for everyone. `AGENT_MODEL`, `AGENT_BASE_URL` and
 `AGENT_API_KEY` point the agent at another provider (Gemini, Claude) without touching the grader.
 
 ## CI/CD (GitHub Actions)
